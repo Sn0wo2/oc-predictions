@@ -1,0 +1,25 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 0 * * 0"
+      timezone: "Asia/Hong_Kong"
+
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    uses: Sn0wo2/actions/.github/workflows/analyze.yml@v1
+    permissions:
+      contents: read
+      security-events: write
+    with:
+      language: javascript-typescript

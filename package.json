@@ -1,22 +1,51 @@
 {
-  "name": "oc-predictions",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "exports": {
-    ".": "./index.ts",
-    "./tui": "./tui.ts",
-    "./rpc": "./rpc.ts",
-    "./gui-experimental": "./gui/plugin.toml"
-  },
-  "peerDependencies": {
-    "@opencode/plugin": "^2.5.1"
-  },
-  "dependencies": {
-    "openai": "7.82.1",
-    "zod": "4.6.7"
-  },
-  "devDependencies": {
-    "@opencode/plugin": "2.6.7"
-  }
+	"name": "oc-predictions",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./index.ts",
+		"./tui": "./tui.ts",
+		"./rpc": "./rpc.ts",
+		"./gui-experimental": "./gui/plugin.toml"
+	},
+	"peerDependencies": {
+		"@opencode/plugin": "^2.5.1"
+	},
+	"dependencies": {
+		"openai": "7.82.1",
+		"zod": "4.6.7"
+	},
+	"devDependencies": {
+		"@opencode/plugin": "2.6.7",
+		"@opentui/core": "0.9.19",
+		"@types/node": "^26.6.12",
+		"solid-js": "1.9.21",
+		"vite-plus": "^1.12.0"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Sn0wo2/oc-predictions.git"
+	},
+	"engines": {
+		"node": ">=26"
+	},
+	"files": [
+		"index.ts",
+		"rpc.ts",
+		"tui.ts",
+		"gui/init.js",
+		"gui/plugin.toml"
+	],
+	"scripts": {
+		"lint": "vp lint --deny-warnings",
+		"lint:fix": "vp check --deny-warnings --fix",
+		"check": "vp check --deny-warnings",
+		"test": "vp test run",
+		"build": "pnpm pack --pack-destination build",
+		"clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; for (const path of ['build', 'dist']) rmSync(path, { recursive: true, force: true });\"",
+		"security": "pnpm audit",
+		"ci": "vp check --deny-warnings && vp test run && pnpm run build && pnpm run security"
+	},
+	"packageManager": "pnpm@12.30.1"
 }
