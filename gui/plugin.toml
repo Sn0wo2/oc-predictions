@@ -1,0 +1,6 @@
+id = "codex-predictions"
+name = "Predict"
+version = "0.1.0"
+contract = "1.0"
+entry = "init.js"
+capabilities = ["server-rpc"]
