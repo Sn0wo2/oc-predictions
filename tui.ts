@@ -47,12 +47,12 @@ export default {
 			clear?.()
 			target = sessionID
 			const ticket = ++version
-			let retries = 10
+			const deadline = Date.now() + 10_000
 			const ready = async () => {
 				if (ticket !== version || !current()) return
 				const editor = native ? undefined : ctx.renderer.currentFocusedEditor
 				const busy = ctx.data.session.status(sessionID) !== "idle"
-				if ((busy || (!native && !editor)) && retries-- > 0) {
+				if ((busy || (!native && !editor)) && Date.now() < deadline) {
 					pending = setTimeout(() => void ready(), 100)
 					return
 				}
@@ -62,12 +62,13 @@ export default {
 				}
 				let value: string | undefined
 				let animation: ReturnType<typeof setInterval> | undefined
+				let status = ""
 				let render: () => void
 				let dispose: () => void
 				if (native) {
 					render = () => {
 						if (!current()) return
-						if (active) void prompt?.status?.(sessionID, "Predicting...")
+						if (status) void prompt?.status?.(sessionID, status)
 						else if (value) void native(sessionID, value)
 					}
 					dispose = () => void native(sessionID, "")
@@ -88,16 +89,10 @@ export default {
 							editor.traits.status !== "SHELL" &&
 							!editor.traits.capture?.includes("submit")
 
-						const next = visible ? (active ? "Predicting..." : value ? value + "  · Tab" : "") : ""
+						const next = visible ? status || (value ? value + "  · Tab" : "") : ""
 						if (next) editor.placeholder = next
 						else if (display && editor.placeholder === display) editor.placeholder = original
 						display = next
-						if (active && !animation)
-							animation = setInterval(() => {
-								if (!display || editor.placeholder !== display) return
-								display = display === "Predicting..." ? "Predicting." : display + "."
-								editor.placeholder = display
-							}, 400)
 						accept =
 							visible && value && !active
 								? () => {
@@ -140,12 +135,23 @@ export default {
 					if (automatic && !(await load()).auto) return
 					if (ticket !== version || !current()) return
 					active = true
+					status = "Predicting..."
 					render()
+					if (!native || prompt?.status)
+						animation = setInterval(() => {
+							if (ticket !== version || !current()) {
+								clearInterval(animation)
+								return
+							}
+							status = status === "Predicting..." ? "Predicting." : status + "."
+							render()
+						}, 400)
 					const result = await rpc.predict({ sessionID, automatic }, request())
 					if (ticket !== version || !current()) return
 					if (result.error) toast.show({ message: result.error, variant: "warning" })
 					else if (result.suggestion) value = result.suggestion
-					else if (!automatic) toast.show({ message: "No suggestion for this turn." })
+					else if (automatic) status = "No suggestion."
+					else toast.show({ message: "No suggestion for this turn." })
 				} catch {
 					if (ticket === version)
 						toast.show({ message: "Prediction service unavailable.", variant: "warning" })
@@ -153,9 +159,15 @@ export default {
 					clearInterval(animation)
 					if (ticket === version) {
 						active = false
-						animation = undefined
-						if (value && current()) render()
-						else clear?.()
+						if (value && current()) {
+							status = ""
+							render()
+						} else if (status === "No suggestion." && current() && (!native || prompt?.status)) {
+							render()
+							pending = setTimeout(() => {
+								if (ticket === version) clear?.()
+							}, 1200)
+						} else clear?.()
 					}
 				}
 			}
