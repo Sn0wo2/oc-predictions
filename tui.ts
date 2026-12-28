@@ -6,6 +6,11 @@ export default {
 	id: predictions.id,
 	setup(ctx) {
 		const { toast } = ctx.ui
+		const native = (
+			ctx.ui as typeof ctx.ui & {
+				prompt?: { suggest: (session: string, text: string) => Promise<void> }
+			}
+		).prompt?.suggest
 		const rpc = ctx.client.rpc(predictions)
 		const request = () => ({ location: ctx.location ?? ctx.data.location.default() })
 		const [legacy] = ctx.storage.store("preferences", {
@@ -22,7 +27,7 @@ export default {
 		let pending: ReturnType<typeof setTimeout> | undefined
 		let version = 0
 		let active = false
-		const suggestions = new Map<string, string>()
+		let target: string | undefined
 		function schedule(automatic: boolean, suggestion?: string) {
 			const route = ctx.ui.router.current()
 			if (route.type !== "session") {
@@ -35,98 +40,106 @@ export default {
 				return r.type === "session" && r.sessionID === sessionID
 			}
 			if (pending) clearTimeout(pending)
+			clear?.()
+			target = sessionID
+			const ticket = ++version
 			let retries = 10
 			const ready = async () => {
-				if (!current()) return
-				const editor = ctx.renderer.currentFocusedEditor
+				if (ticket !== version || !current()) return
+				const editor = native ? undefined : ctx.renderer.currentFocusedEditor
 				const busy = ctx.data.session.status(sessionID) !== "idle"
-				if ((busy || !editor) && retries-- > 0) {
+				if ((busy || (!native && !editor)) && retries-- > 0) {
 					pending = setTimeout(() => void ready(), 100)
 					return
 				}
-				if (
-					busy ||
-					!editor ||
-					!("placeholder" in editor) ||
-					!("role" in editor.traits) ||
-					editor.traits.role !== "prompt" ||
-					editor.traits.status === "SHELL"
+				if (busy) {
+					if (!automatic) toast.show({ message: "Wait for the reply to finish." })
+					return
+				}
+				let value = suggestion
+				let animation: ReturnType<typeof setInterval> | undefined
+				let render: () => void
+				let dispose: () => void
+				if (native) {
+					render = () => {
+						if (value && !active && current()) void native(sessionID, value)
+					}
+					dispose = () => void native(sessionID, "")
+				} else if (
+					editor &&
+					"placeholder" in editor &&
+					"role" in editor.traits &&
+					editor.traits.role === "prompt" &&
+					editor.traits.status !== "SHELL"
 				) {
+					const original = editor.placeholder
+					let display = ""
+					render = () => {
+						const visible =
+							current() &&
+							ctx.renderer.currentFocusedEditor === editor &&
+							!editor.plainText &&
+							editor.traits.status !== "SHELL" &&
+							!editor.traits.capture?.includes("submit")
+
+						const next = visible ? (active ? "Predicting..." : value ? value + "  · Tab" : "") : ""
+						if (next) editor.placeholder = next
+						else if (display && editor.placeholder === display) editor.placeholder = original
+						display = next
+						if (active && !animation)
+							animation = setInterval(() => {
+								if (!display || editor.placeholder !== display) return
+								display = display === "Predicting..." ? "Predicting." : display + "."
+								editor.placeholder = display
+							}, 400)
+						accept =
+							visible && value && !active
+								? () => {
+										if (
+											!value ||
+											!current() ||
+											ctx.renderer.currentFocusedEditor !== editor ||
+											editor.plainText ||
+											editor.placeholder !== display
+										)
+											return false
+										editor.insertText(value)
+										clear?.()
+										return true
+									}
+								: undefined
+					}
+					dispose = () => {
+						editor.editBuffer.off("content-changed", render)
+						editor.off("focus", render)
+						editor.off("blur", render)
+						editor.off("traits-changed", render)
+						if (display && editor.placeholder === display) editor.placeholder = original
+					}
+					editor.editBuffer.on("content-changed", render)
+					editor.on("focus", render)
+					editor.on("blur", render)
+					editor.on("traits-changed", render)
+				} else {
 					if (!automatic) toast.show({ message: "Focus the session prompt after the reply finishes." })
 					return
 				}
-				const ticket = ++version
-				const latestTurn = () =>
-					ctx.data.session.message.list(sessionID).findLast((m) => m.type === "assistant")?.id
-				const turn = latestTurn()
-				clear?.()
-				const original = editor.placeholder
-				let display = ""
-				let animation: ReturnType<typeof setInterval> | undefined
-				const render = () => {
-					const visible =
-						current() &&
-						ctx.renderer.currentFocusedEditor === editor &&
-						!editor.plainText &&
-						editor.traits.status !== "SHELL" &&
-						!editor.traits.capture?.includes("submit")
-					const value = suggestions.get(sessionID)
-					const next = visible ? (active ? "Predicting..." : value ? value + "  · Tab" : "") : ""
-					if (next) editor.placeholder = next
-					else if (display && editor.placeholder === display) editor.placeholder = original
-					display = next
-					accept =
-						visible && value && !active
-							? () => {
-									if (
-										!current() ||
-										ctx.renderer.currentFocusedEditor !== editor ||
-										editor.plainText ||
-										editor.placeholder !== display
-									)
-										return false
-									editor.insertText(value)
-									return true
-								}
-							: undefined
-				}
 				clear = () => {
 					clearInterval(animation)
-					editor.editBuffer.off("content-changed", render)
-					editor.off("focus", render)
-					editor.off("blur", render)
-					editor.off("traits-changed", render)
-					if (display && editor.placeholder === display) editor.placeholder = original
+					dispose()
 					active = false
 					clear = accept = undefined
 				}
-				editor.editBuffer.on("content-changed", render)
-				editor.on("focus", render)
-				editor.on("blur", render)
-				editor.on("traits-changed", render)
-				render()
-				const save = (suggestion: string) => {
-					suggestions.set(sessionID, suggestion)
-					if (suggestions.size > 32) {
-						const oldest = suggestions.keys().next()
-						if (!oldest.done) suggestions.delete(oldest.value)
-					}
-				}
 				try {
-					if (suggestion) return save(suggestion)
+					if (suggestion) return
 					if (!(await load()).auto && automatic) return
 					if (ticket !== version || !current()) return
 					active = true
 					render()
-					animation = setInterval(() => {
-						if (!display || editor.placeholder !== display) return
-						display = display === "Predicting..." ? "Predicting." : display + "."
-						editor.placeholder = display
-					}, 400)
-					const result = await rpc.predict({ sessionID, turn, automatic }, request())
-					if (ticket !== version || !current() || latestTurn() !== turn) return
+					const result = await rpc.predict({ sessionID, automatic }, request())
+					if (ticket !== version || !current()) return
 					if (result.error) toast.show({ message: result.error, variant: "warning" })
-					else if (result.suggestion) save(result.suggestion)
+					else if (result.suggestion) value = result.suggestion
 					else if (!automatic) toast.show({ message: "No suggestion for this turn." })
 				} catch {
 					if (ticket === version)
@@ -135,7 +148,9 @@ export default {
 					clearInterval(animation)
 					if (ticket === version) {
 						active = false
-						render()
+						animation = undefined
+						if (value && current()) render()
+						else clear?.()
 					}
 				}
 			}
@@ -170,12 +185,11 @@ export default {
 				},
 				{
 					bind: "escape",
-					enabled: () => !!clear && (!!accept || (active && !ctx.renderer.currentFocusedEditor?.plainText)),
+					enabled: () =>
+						!native && !!clear && (!!accept || (active && !ctx.renderer.currentFocusedEditor?.plainText)),
 					run: () => {
 						if (!clear || (!accept && !active)) return false
 						version++
-						const route = ctx.ui.router.current()
-						if (route.type === "session") suggestions.delete(route.sessionID)
 						return clear()
 					},
 				},
@@ -200,6 +214,12 @@ export default {
 		}
 		const replied = ctx.data.on("form.replied", closed)
 		const cancelled = ctx.data.on("form.cancelled", closed)
+		const started = ctx.data.on("session.execution.started", (event) => {
+			if (event.data.sessionID !== target) return
+			if (pending) clearTimeout(pending)
+			version++
+			clear?.()
+		})
 		const unsubscribe = ctx.data.on("session.execution.succeeded", (event) => {
 			const current = ctx.ui.router.current()
 			if (current.type === "session" && current.sessionID === event.data.sessionID) {
@@ -212,6 +232,7 @@ export default {
 			created()
 			replied()
 			cancelled()
+			started()
 			unsubscribe()
 			clear?.()
 		}

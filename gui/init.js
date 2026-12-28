@@ -25,6 +25,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (!s) return
 		const version = ++revision
 		const location = { server: s.serverId, directory: s.directory }
+		saved.delete(key(s))
+		render()
 		try {
 			const enabled = await server.RpcAsync("codex-predictions", "settings", {}, location)
 			const preferences = /** @type {{output?: {auto?: boolean}} | undefined} */ (enabled.json)

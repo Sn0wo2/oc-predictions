@@ -29,9 +29,11 @@ export default Plugin.define({
 		const anchors = new Map<string, string>()
 		async function predict({ sessionID, automatic, turn }: typeof predictions.methods.predict.input._output) {
 			const none: Prediction = { suggestion: null, usage: "" }
-			const preferences = await config()
+			const preferences = await config().catch(() => {})
+			if (!preferences) return { ...none, error: "Prediction settings unavailable." }
 			if (automatic && !preferences.auto) return none
-			const messages = await ctx.session.context({ sessionID })
+			const messages = await ctx.session.context({ sessionID }).catch(() => {})
+			if (!messages) return { ...none, error: "Session context unavailable." }
 			const assistant = messages.findLast((m) => m.type === "assistant")
 			const user = messages.findLast((m) => m.type === "user")
 			if (
@@ -148,7 +150,6 @@ export default Plugin.define({
 							const client = new OpenAI({
 								baseURL,
 								apiKey,
-								maxRetries: 0,
 								fetchOptions: { redirect: "error" },
 							})
 							const body = {
@@ -171,11 +172,28 @@ export default Plugin.define({
 					usage = `${label}\nInput tokens: ${total ?? "unknown"}\nCached input: ${cached ?? "unknown"}${ratio}`
 
 					error = "Invalid prediction response."
-					const output = text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")
-					const response: unknown = !output || output === "NO_PREDICTION" ? {} : JSON.parse(output)
-					if (response === null) throw new Error("Empty prediction response")
+					const output = text
+						.trim()
+						.replace(/^```(?:json)?\s*|\s*```$/gi, "")
+						.trim()
+					let response: unknown
+					if (!output || output.toUpperCase() === "NO_PREDICTION" || output === "null") response = {}
+					else {
+						try {
+							response = JSON.parse(output)
+						} catch {
+							const json = output.match(/\{[\s\S]*\}/)?.[0]
+							if (json) response = JSON.parse(json)
+							else if (!/[\r\n`]/.test(output)) response = { suggestion: output }
+							else throw new Error("Invalid prediction response")
+						}
+					}
 					const suggestion =
-						typeof response === "object" && "suggestion" in response ? response.suggestion : null
+						typeof response === "string"
+							? response
+							: typeof response === "object" && response !== null && "suggestion" in response
+								? response.suggestion
+								: null
 
 					if (
 						!suggestion ||
@@ -189,6 +207,7 @@ export default Plugin.define({
 				} catch (cause) {
 					if (cause instanceof OpenAI.APIError && cause.status)
 						error = `Prediction failed (HTTP ${cause.status}).`
+					else if (cause instanceof Error && cause.name === "TimeoutError") error = "Prediction timed out."
 					return { ...none, usage, error }
 				}
 			})()
