@@ -166,7 +166,7 @@ export default {
 			commands: [
 				{
 					id: "predictions.menu",
-					title: "Predict",
+					title: "Prediction settings",
 					palette: true,
 					run: async () => {
 						const route = ctx.ui.router.current()

@@ -240,7 +240,7 @@ export default Plugin.define({
 					await ctx.session.form.create({
 						sessionID,
 						id,
-						title: "Predict",
+						title: "Prediction settings",
 						fields: [
 							{
 								type: "string",
@@ -261,7 +261,6 @@ export default Plugin.define({
 				}
 			}
 			const choices: [string, string][] = [
-				["now", "Predict now"],
 				["auto", p.auto ? "Disable automatic predictions" : "Enable automatic predictions · may use quota"],
 				["mode", `API · ${p.mode}`],
 			]
@@ -269,11 +268,10 @@ export default Plugin.define({
 				choices.push(["model", `Model · ${p.model || "Follow session"}`], ["context", `Context · ${p.context}`])
 			choices.push(["prompt", `Prompt · ${p.prompt ? "Custom" : "Default"}`], ["usage", "Cache usage"])
 			await ask("Choose an action", choices, async (choice) => {
-				if (choice === "now") return rpc.events.emit("requested", { sessionID })
 				if (choice === "usage") {
 					await ctx.session.form.create({
 						sessionID,
-						title: "Predict",
+						title: "Prediction settings",
 						fields: [
 							{
 								type: "string",
@@ -347,11 +345,9 @@ export default Plugin.define({
 		const command = await ctx.command.transform((editor) =>
 			editor.add({
 				name: "predict",
-				description: "Predict · next message and settings",
-				async execute({ sessionID, prompt }) {
-					if (prompt.text.trim().replace(/^\/predict(?:\s+|$)/, "") === "now")
-						return rpc.events.emit("requested", { sessionID })
-					await configure({ sessionID })
+				description: "Predict the next message",
+				execute({ sessionID }) {
+					return rpc.events.emit("requested", { sessionID })
 				},
 			}),
 		)
