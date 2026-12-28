@@ -269,7 +269,7 @@ export default Plugin.define({
 				choices.push(["model", `Model · ${p.model || "Follow session"}`], ["context", `Context · ${p.context}`])
 			choices.push(["prompt", `Prompt · ${p.prompt ? "Custom" : "Default"}`], ["usage", "Cache usage"])
 			await ask("Choose an action", choices, async (choice) => {
-				if (choice === "now") return show(sessionID)
+				if (choice === "now") return rpc.events.emit("requested", { sessionID })
 				if (choice === "usage") {
 					await ctx.session.form.create({
 						sessionID,
@@ -343,28 +343,14 @@ export default Plugin.define({
 			})
 			return true
 		}
-		async function show(sessionID: string) {
-			const result = await predict({ sessionID })
-			await ctx.session.form.create({
-				sessionID,
-				title: "Predict",
-				fields: [
-					{
-						type: "string",
-						key: result.suggestion ? "predictSuggestion" : "notice",
-						title: result.error || "Copy the suggestion to your draft. Closing this form sends no message.",
-						default: result.suggestion ?? "No suggestion.",
-					},
-				],
-			})
-		}
 		const rpc = await ctx.rpc.register(predictions, { settings: config, configure, predict })
 		const command = await ctx.command.transform((editor) =>
 			editor.add({
 				name: "predict",
 				description: "Predict · next message and settings",
 				async execute({ sessionID, prompt }) {
-					if (prompt.text.trim().replace(/^\/predict(?:\s+|$)/, "") === "now") return show(sessionID)
+					if (prompt.text.trim().replace(/^\/predict(?:\s+|$)/, "") === "now")
+						return rpc.events.emit("requested", { sessionID })
 					await configure({ sessionID })
 				},
 			}),

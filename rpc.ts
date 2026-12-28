@@ -14,7 +14,7 @@ export const settings = z.object({
 const target = z.object({ sessionID: z.string().min(1) })
 export const predictions = Rpc.define({
 	id: "codex-predictions",
-	events: {},
+	events: { requested: { schema: target } },
 	methods: {
 		settings: {
 			input: z.object({

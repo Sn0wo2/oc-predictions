@@ -20,7 +20,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 		composer.SetGhostText(loading ? "Predicting..." : text, { kind: loading ? "status" : "suggestion" })
 	}
-	async function request() {
+	async function request(automatic = true) {
 		const s = sessions.Routed()
 		if (!s) return
 		const version = ++revision
@@ -28,15 +28,17 @@ module.exports = plugin.defineWindow((ctx) => {
 		saved.delete(key(s))
 		render()
 		try {
-			const enabled = await server.RpcAsync("codex-predictions", "settings", {}, location)
-			const preferences = /** @type {{output?: {auto?: boolean}} | undefined} */ (enabled.json)
-			if (version !== revision || !preferences?.output?.auto) return
+			if (automatic) {
+				const enabled = await server.RpcAsync("codex-predictions", "settings", {}, location)
+				const preferences = /** @type {{output?: {auto?: boolean}} | undefined} */ (enabled.json)
+				if (version !== revision || !preferences?.output?.auto) return
+			}
 			loading = true
 			render()
 			const response = await server.RpcAsync(
 				"codex-predictions",
 				"predict",
-				{ sessionID: s.id, automatic: true },
+				{ sessionID: s.id, automatic },
 				location,
 			)
 			if (version !== revision) return
@@ -67,6 +69,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		revision++
 		loading = false
 		render()
+	})
+	server.OnEvent("rpc.codex-predictions.requested").Connect((event) => {
+		const s = sessions.Routed()
+		const data = /** @type {{sessionID: string}} */ (event.data)
+		if (s && event.serverId === s.serverId && data.sessionID === s.id) void request(false)
 	})
 	server.OnEvent("session.execution.succeeded").Connect((event) => {
 		const s = sessions.Routed()

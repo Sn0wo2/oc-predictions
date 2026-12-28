@@ -6,11 +6,15 @@ export default {
 	id: predictions.id,
 	setup(ctx) {
 		const { toast } = ctx.ui
-		const native = (
+		const prompt = (
 			ctx.ui as typeof ctx.ui & {
-				prompt?: { suggest: (session: string, text: string) => Promise<void> }
+				prompt?: {
+					status?: (session: string, text: string) => Promise<void>
+					suggest: (session: string, text: string) => Promise<void>
+				}
 			}
-		).prompt?.suggest
+		).prompt
+		const native = prompt?.suggest
 		const rpc = ctx.client.rpc(predictions)
 		const request = () => ({ location: ctx.location ?? ctx.data.location.default() })
 		const [legacy] = ctx.storage.store("preferences", {
@@ -28,7 +32,7 @@ export default {
 		let version = 0
 		let active = false
 		let target: string | undefined
-		function schedule(automatic: boolean, suggestion?: string) {
+		function schedule(automatic: boolean) {
 			const route = ctx.ui.router.current()
 			if (route.type !== "session") {
 				if (!automatic) toast.show({ message: "Open a completed session first." })
@@ -56,13 +60,15 @@ export default {
 					if (!automatic) toast.show({ message: "Wait for the reply to finish." })
 					return
 				}
-				let value = suggestion
+				let value: string | undefined
 				let animation: ReturnType<typeof setInterval> | undefined
 				let render: () => void
 				let dispose: () => void
 				if (native) {
 					render = () => {
-						if (value && !active && current()) void native(sessionID, value)
+						if (!current()) return
+						if (active) void prompt?.status?.(sessionID, "Predicting...")
+						else if (value) void native(sessionID, value)
 					}
 					dispose = () => void native(sessionID, "")
 				} else if (
@@ -131,8 +137,7 @@ export default {
 					clear = accept = undefined
 				}
 				try {
-					if (suggestion) return
-					if (!(await load()).auto && automatic) return
+					if (automatic && !(await load()).auto) return
 					if (ticket !== version || !current()) return
 					active = true
 					render()
@@ -185,8 +190,12 @@ export default {
 				},
 				{
 					bind: "escape",
-					enabled: () =>
-						!native && !!clear && (!!accept || (active && !ctx.renderer.currentFocusedEditor?.plainText)),
+					enabled: () => {
+						if (!clear || (!accept && !active)) return false
+						if (!native) return !!accept || !ctx.renderer.currentFocusedEditor?.plainText
+						const route = ctx.ui.router.current()
+						return route.type === "session" && route.sessionID === target
+					},
 					run: () => {
 						if (!clear || (!accept && !active)) return false
 						version++
@@ -195,25 +204,10 @@ export default {
 				},
 			],
 		}))
-		let preview: { id: string; sessionID: string; text: string } | undefined
-		const created = ctx.data.on("form.created", ({ data: { form } }) => {
-			const field = form.fields[0]
-			if (
-				form.title === "Predict" &&
-				field.type === "string" &&
-				field.key === "predictSuggestion" &&
-				field.default
-			)
-				preview = { id: form.id, sessionID: form.sessionID, text: field.default }
-		})
-		const closed = ({ data }: { data: { id: string } }) => {
-			if (!preview || preview.id !== data.id) return
+		const requested = rpc.events.on("requested", ({ data }) => {
 			const route = ctx.ui.router.current()
-			if (route.type === "session" && route.sessionID === preview.sessionID) schedule(false, preview.text)
-			preview = undefined
-		}
-		const replied = ctx.data.on("form.replied", closed)
-		const cancelled = ctx.data.on("form.cancelled", closed)
+			if (route.type === "session" && route.sessionID === data.sessionID) schedule(false)
+		})
 		const started = ctx.data.on("session.execution.started", (event) => {
 			if (event.data.sessionID !== target) return
 			if (pending) clearTimeout(pending)
@@ -229,9 +223,7 @@ export default {
 		return () => {
 			if (pending) clearTimeout(pending)
 			version++
-			created()
-			replied()
-			cancelled()
+			requested()
 			started()
 			unsubscribe()
 			clear?.()
