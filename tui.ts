@@ -105,7 +105,6 @@ export default {
 										)
 											return false
 										editor.insertText(value)
-										clear?.()
 										return true
 									}
 								: undefined
