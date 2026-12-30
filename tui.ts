@@ -85,7 +85,6 @@ export default {
 						const visible =
 							current() &&
 							ctx.renderer.currentFocusedEditor === editor &&
-							!editor.plainText &&
 							editor.traits.status !== "SHELL" &&
 							!editor.traits.capture?.includes("submit")
 
@@ -94,7 +93,7 @@ export default {
 						else if (display && editor.placeholder === display) editor.placeholder = original
 						display = next
 						accept =
-							visible && value && !active
+							visible && !editor.plainText && value && !active
 								? () => {
 										if (
 											!value ||
@@ -194,9 +193,14 @@ export default {
 			commands: [
 				{
 					bind: "tab",
-					enabled: () => !!accept,
+					enabled: () =>
+						!!accept ||
+						(!native &&
+							active &&
+							!!ctx.renderer.currentFocusedEditor &&
+							!ctx.renderer.currentFocusedEditor.plainText),
 					run: () => {
-						return accept?.() ? undefined : false
+						return active || accept?.() ? undefined : false
 					},
 				},
 				{
